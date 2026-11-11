@@ -1,0 +1,7 @@
+{$DOMAIN} {
+	encode gzip
+	# flush_interval -1 keeps the real-time event stream flowing
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
+}
