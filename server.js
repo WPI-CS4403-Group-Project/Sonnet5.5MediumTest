@@ -4,6 +4,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const express = require('express');
 const multer = require('multer');
+const sharp = require('sharp');
 const bcrypt = require('bcryptjs');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
@@ -245,12 +246,23 @@ function removeAvatarFile(name) {
   if (name && /^[a-f0-9]{32}\.(jpg|png|gif|webp)$/.test(name)) fs.rmSync(path.join(AVATAR_DIR, name), { force: true });
 }
 
-app.post('/api/me/avatar', requireAuth, upload.single('avatar'), (req, res) => {
+app.post('/api/me/avatar', requireAuth, upload.single('avatar'), async (req, res) => {
   if (!req.file) throw httpError(400, 'Choose an image to upload.');
-  const ext = detectImage(req.file.buffer);
-  if (!ext) throw httpError(400, 'Only JPG, PNG, GIF or WebP images are allowed.');
-  const name = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
-  fs.writeFileSync(path.join(AVATAR_DIR, name), req.file.buffer);
+  // Re-encode the upload instead of storing it verbatim. Decoding to raw pixels and
+  // encoding a fresh file drops all embedded metadata (EXIF/GPS, camera model, etc.);
+  // limitInputPixels rejects decompression bombs; a decode failure rejects non-images.
+  let output;
+  try {
+    output = await sharp(req.file.buffer, { limitInputPixels: 25_000_000 })
+      .rotate()
+      .resize(256, 256, { fit: 'cover' })
+      .webp({ quality: 82 })
+      .toBuffer();
+  } catch {
+    throw httpError(400, 'Only valid JPG, PNG, GIF or WebP images are allowed.');
+  }
+  const name = `${crypto.randomBytes(16).toString('hex')}.webp`;
+  fs.writeFileSync(path.join(AVATAR_DIR, name), output);
   removeAvatarFile(req.user.avatar);
   q.setAvatar.run(name, req.user.id);
   res.json({ user: publicUser(q.userById.get(req.user.id)) });
